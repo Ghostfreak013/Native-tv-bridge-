@@ -30,6 +30,11 @@ jobs:
           PROJ_DIR=$(dirname "$(find . -maxdepth 4 -name 'settings.gradle.kts' | head -n 1)")
           echo "Building project in: $PROJ_DIR"
           cd "$PROJ_DIR"
+          if [ ! -d ".git" ]; then
+            mkdir -p .git/refs/heads
+            echo "ref: refs/heads/main" > .git/HEAD
+            echo "tvbridge" > .git/refs/heads/main
+          fi
           chmod +x gradlew
           ./gradlew assemblePrereleaseDebug --no-daemon
 
