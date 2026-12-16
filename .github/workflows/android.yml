@@ -177,8 +177,12 @@ jobs:
       - name: Find project and Build Debug APK
         run: |
           cd cloudstream-master
-          chmod +x gradlew
-          ./gradlew assemblePrereleaseDebug --no-daemon
+          if [ -f "./gradlew" ]; then
+            chmod +x gradlew
+            ./gradlew assemblePrereleaseDebug --no-daemon
+          else
+            gradle assemblePrereleaseDebug --no-daemon
+          fi
 
       - name: Rename and Publish APK to GitHub Releases
         env:
