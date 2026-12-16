@@ -27,7 +27,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: php-armv7-cache/libphp.so
-          key: php-8.4-armv7-ndk-v2
+          key: php-8.4-armv7-ndk-v3
 
       - name: Build 32-bit armeabi-v7a libphp.so with Android NDK (first run only)
         if: steps.cache-php-armv7.outputs.cache-hit != 'true'
@@ -55,6 +55,31 @@ jobs:
           PREFIX="$WORK/prefix"
           mkdir -p "$WORK" "$PREFIX" php-armv7-cache
           cd "$WORK"
+
+          # 0. Android API 24 Bionic compatibility shim
+          cat << 'EOF' > "$WORK/ndk_compat.c"
+          #include <errno.h>
+          #include <stddef.h>
+          #include <stdint.h>
+          #include <unistd.h>
+          #include <wchar.h>
+
+          int mblen(const char *s, size_t n) {
+              if (!s) return 0;
+              return (int)mbrlen(s, n, NULL);
+          }
+
+          int getdtablesize(void) {
+              long v = sysconf(_SC_OPEN_MAX);
+              return v > 0 ? (int)v : 1024;
+          }
+
+          ssize_t copy_file_range(int fd_in, int64_t *off_in, int fd_out, int64_t *off_out, size_t len, unsigned int flags) {
+              errno = ENOSYS;
+              return -1;
+          }
+          EOF
+          "$CC" -O2 -fPIC -c "$WORK/ndk_compat.c" -o "$WORK/ndk_compat.o"
 
           # 1. zlib
           curl -fsSL https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz -o zlib.tar.gz
@@ -89,7 +114,7 @@ jobs:
           make install
           cd "$WORK"
 
-          # 4. PHP 8.4 CLI (with Bionic API 24 compatibility flags)
+          # 4. PHP 8.4 CLI (with Bionic API 24 compatibility flags + shim)
           git clone --depth 1 --branch PHP-8.4 https://github.com/php/php-src.git php-8.4
           cd php-8.4
           ./buildconf --force
@@ -97,12 +122,15 @@ jobs:
           CPPFLAGS="-I$PREFIX/include -fPIC" \
           CFLAGS="-O2 -fPIC -Wno-implicit-function-declaration" \
           LDFLAGS="-L$PREFIX/lib -pie" \
-          LIBS="-lz -ldl -lm" \
+          LIBS="$WORK/ndk_compat.o -lz -ldl -lm" \
           ac_cv_func_getaddrinfo=yes \
           ac_cv_func_mblen=no \
+          ac_cv_func_copy_file_range=no \
+          ac_cv_func_getdtablesize=no \
           ac_cv_func_res_ninit=no \
           ac_cv_func_res_nsearch=no \
           ac_cv_func_res_nclose=no \
+          ac_cv_func_res_search=no \
           ac_cv_func_dn_skipname=no \
           ./configure \
             --host=armv7a-linux-androideabi \
@@ -123,8 +151,8 @@ jobs:
             --with-zlib="$PREFIX" \
             --with-openssl="$PREFIX" \
             --with-curl="$PREFIX"
-          sed -i 's/#define HAVE_MBLEN 1/\/* #undef HAVE_MBLEN *\//g; s/#define HAVE_RES_NINIT 1/\/* #undef HAVE_RES_NINIT *\//g; s/#define HAVE_RES_NSEARCH 1/\/* #undef HAVE_RES_NSEARCH *\//g; s/#define HAVE_RES_NCLOSE 1/\/* #undef HAVE_RES_NCLOSE *\//g; s/#define HAVE_DN_SKIPNAME 1/\/* #undef HAVE_DN_SKIPNAME *\//g' main/php_config.h
-          make -j$(nproc)
+          sed -i 's/#define HAVE_MBLEN 1/\/* #undef HAVE_MBLEN *\//g; s/#define HAVE_COPY_FILE_RANGE 1/\/* #undef HAVE_COPY_FILE_RANGE *\//g; s/#define HAVE_GETDTABLESIZE 1/\/* #undef HAVE_GETDTABLESIZE *\//g; s/#define HAVE_RES_NINIT 1/\/* #undef HAVE_RES_NINIT *\//g; s/#define HAVE_RES_NSEARCH 1/\/* #undef HAVE_RES_NSEARCH *\//g; s/#define HAVE_RES_NCLOSE 1/\/* #undef HAVE_RES_NCLOSE *\//g; s/#define HAVE_RES_SEARCH 1/\/* #undef HAVE_RES_SEARCH *\//g; s/#define HAVE_DN_SKIPNAME 1/\/* #undef HAVE_DN_SKIPNAME *\//g; s/#define HAVE_DNS_SEARCH_FUNC 1/\/* #undef HAVE_DNS_SEARCH_FUNC *\//g; s/#define HAVE_FULL_DNS_FUNCS 1/\/* #undef HAVE_FULL_DNS_FUNCS *\//g' main/php_config.h
+          make -j$(nproc) EXTRA_LIBS="$WORK/ndk_compat.o -lz -ldl -lm"
           "$STRIP" sapi/cli/php
           cp sapi/cli/php ../../php-armv7-cache/libphp.so
           chmod +x ../../php-armv7-cache/libphp.so
