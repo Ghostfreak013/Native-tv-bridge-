@@ -152,7 +152,7 @@ jobs:
             --with-openssl="$PREFIX" \
             --with-curl="$PREFIX"
           sed -i 's/#define HAVE_MBLEN 1/\/* #undef HAVE_MBLEN *\//g; s/#define HAVE_COPY_FILE_RANGE 1/\/* #undef HAVE_COPY_FILE_RANGE *\//g; s/#define HAVE_GETDTABLESIZE 1/\/* #undef HAVE_GETDTABLESIZE *\//g; s/#define HAVE_RES_NINIT 1/\/* #undef HAVE_RES_NINIT *\//g; s/#define HAVE_RES_NSEARCH 1/\/* #undef HAVE_RES_NSEARCH *\//g; s/#define HAVE_RES_NCLOSE 1/\/* #undef HAVE_RES_NCLOSE *\//g; s/#define HAVE_RES_SEARCH 1/\/* #undef HAVE_RES_SEARCH *\//g; s/#define HAVE_DN_SKIPNAME 1/\/* #undef HAVE_DN_SKIPNAME *\//g; s/#define HAVE_DNS_SEARCH_FUNC 1/\/* #undef HAVE_DNS_SEARCH_FUNC *\//g; s/#define HAVE_FULL_DNS_FUNCS 1/\/* #undef HAVE_FULL_DNS_FUNCS *\//g' main/php_config.h
-          make -j$(nproc) EXTRA_LIBS="$WORK/ndk_compat.o -lz -ldl -lm"
+          make -j$(nproc)
           "$STRIP" sapi/cli/php
           cp sapi/cli/php ../../php-armv7-cache/libphp.so
           chmod +x ../../php-armv7-cache/libphp.so
