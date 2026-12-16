@@ -27,7 +27,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: php-armv7-cache/libphp.so
-          key: php-8.4-armv7-ndk-v1
+          key: php-8.4-armv7-ndk-v2
 
       - name: Build 32-bit armeabi-v7a libphp.so with Android NDK (first run only)
         if: steps.cache-php-armv7.outputs.cache-hit != 'true'
@@ -89,16 +89,21 @@ jobs:
           make install
           cd "$WORK"
 
-          # 4. PHP 8.4 CLI (includes built-in -S server, json, curl, openssl, session, mbstring, sockets)
+          # 4. PHP 8.4 CLI (with Bionic API 24 compatibility flags)
           git clone --depth 1 --branch PHP-8.4 https://github.com/php/php-src.git php-8.4
           cd php-8.4
           ./buildconf --force
           export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
           CPPFLAGS="-I$PREFIX/include -fPIC" \
-          CFLAGS="-O2 -fPIC" \
+          CFLAGS="-O2 -fPIC -Wno-implicit-function-declaration" \
           LDFLAGS="-L$PREFIX/lib -pie" \
           LIBS="-lz -ldl -lm" \
           ac_cv_func_getaddrinfo=yes \
+          ac_cv_func_mblen=no \
+          ac_cv_func_res_ninit=no \
+          ac_cv_func_res_nsearch=no \
+          ac_cv_func_res_nclose=no \
+          ac_cv_func_dn_skipname=no \
           ./configure \
             --host=armv7a-linux-androideabi \
             --prefix="$PREFIX" \
@@ -118,6 +123,7 @@ jobs:
             --with-zlib="$PREFIX" \
             --with-openssl="$PREFIX" \
             --with-curl="$PREFIX"
+          sed -i 's/#define HAVE_MBLEN 1/\/* #undef HAVE_MBLEN *\//g; s/#define HAVE_RES_NINIT 1/\/* #undef HAVE_RES_NINIT *\//g; s/#define HAVE_RES_NSEARCH 1/\/* #undef HAVE_RES_NSEARCH *\//g; s/#define HAVE_RES_NCLOSE 1/\/* #undef HAVE_RES_NCLOSE *\//g; s/#define HAVE_DN_SKIPNAME 1/\/* #undef HAVE_DN_SKIPNAME *\//g' main/php_config.h
           make -j$(nproc)
           "$STRIP" sapi/cli/php
           cp sapi/cli/php ../../php-armv7-cache/libphp.so
