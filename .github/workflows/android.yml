@@ -1,52 +1,80 @@
 name: Build TV Bridge APK
-
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
-
 permissions:
   contents: write
-
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
+      - uses: actions/checkout@v4
       - name: Extract latest ZIP and locate Gradle project
         id: locate
         run: |
-          ZIP_FILE=$(ls -1t *.zip 2>/dev/null | head -n 1 || true)
-          if [ -n "$ZIP_FILE" ]; then
-            echo "Extracting $ZIP_FILE..."
-            unzip -qo "$ZIP_FILE" -d .
-          fi
+          ZIP_FILE=$(ls -1v *.zip 2>/dev/null | tail -n 1 || true)
+          [ -n "$ZIP_FILE" ] && echo "Extracting $ZIP_FILE..." && unzip -qo "$ZIP_FILE" -d .
           SETTINGS_FILE=$(find . -maxdepth 3 -name "settings.gradle.kts" | head -n 1 || true)
-          if [ -z "$SETTINGS_FILE" ]; then
-            echo "ERROR: settings.gradle.kts not found!"
-            ls -la
-            exit 1
-          fi
-          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
-          if [ ! -d "$PROJECT_DIR/.git" ]; then
-            if [ -d ".git" ]; then
-              cp -r .git "$PROJECT_DIR/.git"
-            else
-              git -C "$PROJECT_DIR" init -q
-              git -C "$PROJECT_DIR" config user.email "ci@local"
-              git -C "$PROJECT_DIR" config user.name "CI"
-              git -C "$PROJECT_DIR" commit --allow-empty -m "ci" -q
-            fi
-          fi
-          echo "Found Gradle project at: $PROJECT_DIR"
-          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-
+          [ -z "$SETTINGS_FILE" ] && echo "ERROR: settings.gradle.kts not found" && exit 1
+          PDIR=$(dirname "$SETTINGS_FILE")
+          [ ! -d "$PDIR/.git" ] && cp -r .git "$PDIR/.git"
+          echo "project_dir=$PDIR" >> "$GITHUB_OUTPUT"
       - name: Cache 32-bit armeabi-v7a PHP 8.4 Binary
-        id: cache-php-armv7
+        id: cache-php
         uses: actions/cache@v4
         with:
           path: php-armv7-cache/libphp.so
-          key: php-8.
+          key: php-8.4-armv7-ndk-v3
+      - name: Build 32-bit armeabi-v7a libphp.so (first run only)
+        if: steps.cache-php.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          sudo apt-get update -qq && sudo apt-get install -y -qq autoconf bison re2c pkg-config curl git build-essential
+          NDK_DIR=$(ls -d /usr/local/lib/android/sdk/ndk/* | sort -V | tail -n 1)
+          export ANDROID_NDK_ROOT="$NDK_DIR" ANDROID_NDK_HOME="$NDK_DIR"
+          export PATH="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          export CC=armv7a-linux-androideabi24-clang CXX=armv7a-linux-androideabi24-clang++ AR=llvm-ar RANLIB=llvm-ranlib STRIP=llvm-strip
+          WORK="$PWD/ndk-php-work"; PREFIX="$WORK/prefix"; mkdir -p "$WORK" "$PREFIX" php-armv7-cache; cd "$WORK"
+          printf '#include <errno.h>\n#include <stddef.h>\n#include <stdint.h>\n#include <unistd.h>\n#include <wchar.h>\nint mblen(const char *s,size_t n){return s?(int)mbrlen(s,n,NULL):0;}\nint getdtablesize(void){long v=sysconf(_SC_OPEN_MAX);return v>0?(int)v:1024;}\nssize_t copy_file_range(int a,int64_t *b,int c,int64_t *d,size_t e,unsigned int f){errno=ENOSYS;return -1;}\n' > ndk_compat.c
+          "$CC" -O2 -fPIC -c ndk_compat.c -o ndk_compat.o
+          curl -fsSL https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz | tar -xz
+          (cd zlib-1.3.1 && CHOST=arm-linux-androideabi ./configure --prefix="$PREFIX" --static && make -j$(nproc) && make install)
+          curl -fsSL https://github.com/openssl/openssl/releases/download/openssl-3.0.15/openssl-3.0.15.tar.gz | tar -xz
+          (cd openssl-3.0.15 && ./Configure android-arm -D__ANDROID_API__=24 no-shared no-tests no-ui-console no-asm --prefix="$PREFIX" --openssldir="$PREFIX/ssl" && make -j$(nproc) build_libs && make install_dev)
+          curl -fsSL https://github.com/curl/curl/releases/download/curl-8_11_1/curl-8.11.1.tar.gz | tar -xz
+          (cd curl-8.11.1 && CPPFLAGS="-I$PREFIX/include" LDFLAGS="-L$PREFIX/lib" ./configure --host=armv7a-linux-androideabi --prefix="$PREFIX" --disable-shared --enable-static --with-openssl="$PREFIX" --with-zlib="$PREFIX" --without-libpsl --without-zstd --without-brotli --without-nghttp2 --without-libidn2 --disable-ldap --disable-ldaps && make -j$(nproc) && make install)
+          git clone --depth 1 --branch PHP-8.4 https://github.com/php/php-src.git php-8.4
+          cd php-8.4 && ./buildconf --force
+          PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" CPPFLAGS="-I$PREFIX/include -fPIC" CFLAGS="-O2 -fPIC -Wno-implicit-function-declaration" LDFLAGS="-L$PREFIX/lib -pie" LIBS="$WORK/ndk_compat.o -lz -ldl -lm" ac_cv_func_getaddrinfo=yes ac_cv_func_mblen=no ac_cv_func_copy_file_range=no ac_cv_func_getdtablesize=no ac_cv_func_res_ninit=no ac_cv_func_res_nsearch=no ac_cv_func_res_nclose=no ac_cv_func_res_search=no ac_cv_func_dn_skipname=no ./configure --host=armv7a-linux-androideabi --prefix="$PREFIX" --disable-all --enable-cli --disable-cgi --disable-phpdbg --enable-ctype --enable-filter --enable-session --enable-tokenizer --enable-mbstring --disable-mbregex --enable-sockets --enable-bcmath --enable-posix --with-zlib="$PREFIX" --with-openssl="$PREFIX" --with-curl="$PREFIX"
+          sed -i 's/#define HAVE_MBLEN 1//g; s/#define HAVE_COPY_FILE_RANGE 1//g; s/#define HAVE_GETDTABLESIZE 1//g; s/#define HAVE_RES_NINIT 1//g; s/#define HAVE_RES_NSEARCH 1//g; s/#define HAVE_RES_NCLOSE 1//g; s/#define HAVE_RES_SEARCH 1//g; s/#define HAVE_DN_SKIPNAME 1//g; s/#define HAVE_DNS_SEARCH_FUNC 1//g; s/#define HAVE_FULL_DNS_FUNCS 1//g' main/php_config.h
+          make -j$(nproc) && "$STRIP" sapi/cli/php
+          cp sapi/cli/php ../../php-armv7-cache/libphp.so && chmod +x ../../php-armv7-cache/libphp.so
+      - name: Bundle 32-bit libphp.so
+        run: |
+          PDIR="${{ steps.locate.outputs.project_dir }}"
+          mkdir -p "$PDIR/app/src/main/jniLibs/armeabi-v7a"
+          cp php-armv7-cache/libphp.so "$PDIR/app/src/main/jniLibs/armeabi-v7a/libphp.so"
+          chmod +x "$PDIR/app/src/main/jniLibs/armeabi-v7a/libphp.so"
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.4.1'
+      - name: Build Debug APK
+        run: |
+          cd "${{ steps.locate.outputs.project_dir }}"
+          gradle assemblePrereleaseDebug --no-daemon
+      - name: Publish APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PDIR="${{ steps.locate.outputs.project_dir }}"
+          VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' "$PDIR/gradle/libs.versions.toml")
+          APK_SRC=$(find "$PDIR/app/build/outputs/apk" -name "*.apk" | head -n 1)
+          APK_OUT="TVBridge-v${VER}.apk"
+          cp "$APK_SRC" "$APK_OUT"
+          TAG="v${VER}"
+          gh release view "$TAG" >/dev/null 2>&1 && gh release upload "$TAG" "$APK_OUT" --clobber || gh release create "$TAG" "$APK_OUT" --title "TV Bridge $TAG" --notes "Dual-ABI build with local PHP 8.4 on 32-bit TV & 64-bit Mobile." --latest
