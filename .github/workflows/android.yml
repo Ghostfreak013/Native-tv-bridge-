@@ -83,7 +83,7 @@ jobs:
           export LD="$TOOLCHAIN/bin/ld.lld"
           export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
           export STRIP="$TOOLCHAIN/bin/llvm-strip"
-          export CFLAGS="-O2 -fPIC -Wno-macro-redefined"
+          export CFLAGS="-O2 -fPIC -Wno-macro-redefined -Wno-implicit-function-declaration"
           export CXXFLAGS="-O2 -fPIC -Wno-macro-redefined"
 
           WORK="$PWD/ndk-php-work"
