@@ -193,6 +193,7 @@ jobs:
             ac_cv_func_dns_search=no \
             ac_cv_func_res_nsearch=no \
             ac_cv_func_res_search=no \
+            ac_cv_func_res_ndestroy=no \
             ac_cv_func_res_query=no \
             ac_cv_func_dn_expand=no \
             ac_cv_func_dn_skipname=no \
@@ -206,6 +207,15 @@ jobs:
             ZLIB_LIBS="-L$PREFIX/lib -lz" \
             LDFLAGS="-L$PREFIX/lib -pie" \
             LIBS="$WORK/ndk_compat.o -lcurl -lssl -lcrypto -lxml2 -lz -lm -llog"
+
+          # Disable glibc-only struct __res_state DNS functions on Android NDK
+          sed -i \
+            -e 's/#define HAVE_FULL_DNS_FUNCS 1/\/* #undef HAVE_FULL_DNS_FUNCS *\//' \
+            -e 's/#define HAVE_DNS_SEARCH_FUNC 1/\/* #undef HAVE_DNS_SEARCH_FUNC *\//' \
+            -e 's/#define HAVE_RES_NSEARCH 1/\/* #undef HAVE_RES_NSEARCH *\//' \
+            -e 's/#define HAVE_RES_NDESTROY 1/\/* #undef HAVE_RES_NDESTROY *\//' \
+            -e 's/#define HAVE_RES_SEARCH 1/\/* #undef HAVE_RES_SEARCH *\//' \
+            main/php_config.h
 
           run_quiet "php build" make -j"$(nproc)" sapi/cli/php
           "$STRIP" sapi/cli/php
