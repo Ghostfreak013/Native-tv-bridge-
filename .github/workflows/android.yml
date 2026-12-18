@@ -48,7 +48,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: php-armv7/libphp.so
-          key: php-8.4-armv7-ndk-v4
+          key: php-8.4-armv7-ndk-v3
 
       - name: Build 32-bit armeabi-v7a libphp.so with Android NDK (first run only)
         if: steps.cache-php.outputs.cache-hit != 'true'
@@ -126,20 +126,7 @@ jobs:
             --without-libpsl --without-brotli --without-zstd --without-nghttp2
           run_quiet "curl build" bash -c "make -j$(nproc) && make install"
 
-          # 4. libxml2 2.12.9 (SimpleXML / XML / DOM)
-          cd "$WORK"
-          curl -sL https://download.gnome.org/sources/libxml2/2.12/libxml2-2.12.9.tar.xz | tar -xJ
-          cd libxml2-2.12.9
-          run_quiet "libxml2 configure" ./configure \
-            --host=arm-linux-androideabi \
-            --prefix="$PREFIX" \
-            --enable-static --disable-shared \
-            --without-python --without-lzma --without-iconv \
-            --without-readline --without-history --without-debug \
-            --with-zlib="$PREFIX"
-          run_quiet "libxml2 build" bash -c "make -j$(nproc) && make install"
-
-          # 5. Android NDK API 24 compatibility shim
+          # 4. Android NDK API 24 compatibility shim
           cd "$WORK"
           cat << 'EOF' > ndk_compat.c
           #include <errno.h>
@@ -171,7 +158,7 @@ jobs:
           EOF
           "$CC" $CFLAGS -c ndk_compat.c -o "$WORK/ndk_compat.o"
 
-          # 6. PHP 8.4 CLI
+          # 5. PHP 8.4 CLI
           cd "$WORK"
           curl -sL https://www.php.net/distributions/php-8.4.5.tar.gz | tar -xz
           cd php-8.4.5
@@ -184,8 +171,6 @@ jobs:
             --disable-shared --enable-static \
             --enable-session --enable-filter --enable-ctype --enable-tokenizer \
             --enable-mbstring --disable-mbregex \
-            --enable-xml --enable-simplexml --enable-dom --enable-xmlreader --enable-xmlwriter \
-            --with-libxml \
             --with-zlib \
             --with-openssl \
             --with-curl \
@@ -197,8 +182,6 @@ jobs:
             ac_cv_func_res_query=no \
             ac_cv_func_dn_expand=no \
             ac_cv_func_dn_skipname=no \
-            LIBXML_CFLAGS="-I$PREFIX/include/libxml2" \
-            LIBXML_LIBS="-L$PREFIX/lib -lxml2 -lz -lm" \
             OPENSSL_CFLAGS="-I$PREFIX/include" \
             OPENSSL_LIBS="-L$PREFIX/lib -lssl -lcrypto" \
             CURL_CFLAGS="-I$PREFIX/include" \
@@ -206,9 +189,8 @@ jobs:
             ZLIB_CFLAGS="-I$PREFIX/include" \
             ZLIB_LIBS="-L$PREFIX/lib -lz" \
             LDFLAGS="-L$PREFIX/lib -pie" \
-            LIBS="$WORK/ndk_compat.o -lcurl -lssl -lcrypto -lxml2 -lz -lm -llog"
+            LIBS="$WORK/ndk_compat.o -lcurl -lssl -lcrypto -lz -lm -llog"
 
-          # Disable glibc-only struct __res_state DNS functions on Android NDK
           sed -i \
             -e 's/#define HAVE_FULL_DNS_FUNCS 1/\/* #undef HAVE_FULL_DNS_FUNCS *\//' \
             -e 's/#define HAVE_DNS_SEARCH_FUNC 1/\/* #undef HAVE_DNS_SEARCH_FUNC *\//' \
@@ -264,5 +246,5 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$OUT_APK" --clobber
           else
-            gh release create "$TAG" "$OUT_APK" --title "TV Bridge $TAG" --notes "TV Bridge $TAG (32-bit armeabi-v7a + 64-bit arm64-v8a with SimpleXML/XML/DOM)"
+            gh release create "$TAG" "$OUT_APK" --title "TV Bridge $TAG" --notes "TV Bridge $TAG (32-bit armeabi-v7a + 64-bit arm64-v8a with built-in SimpleXML polyfill)"
           fi
