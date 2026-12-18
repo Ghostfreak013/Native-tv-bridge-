@@ -37,7 +37,6 @@ jobs:
           echo "project_dir=$PDIR" >> "$GITHUB_OUTPUT"
           echo "Found Gradle project at: $PDIR"
 
-          # Provide minimal .git metadata if CloudStream's generateGitHash expects it
           if [ ! -f "$PDIR/.git/HEAD" ]; then
             mkdir -p "$PDIR/.git/refs/heads"
             echo "ref: refs/heads/main" > "$PDIR/.git/HEAD"
@@ -55,8 +54,18 @@ jobs:
         if: steps.cache-php.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq autoconf automake libtool pkg-config bison re2c make curl xz-utils
+          run_quiet() {
+            local label="$1"
+            shift
+            echo "=== $label ==="
+            if ! "$@" > /tmp/step.log 2>&1; then
+              echo "!!! FAILED: $label (last 80 lines) !!!"
+              tail -n 80 /tmp/step.log
+              exit 1
+            fi
+          }
+
+          run_quiet "apt-get install" bash -c "sudo apt-get update -qq && sudo apt-get install -y -qq autoconf automake libtool pkg-config bison re2c make curl xz-utils"
 
           NDK="${ANDROID_NDK_LATEST_HOME:-}"
           if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
@@ -74,8 +83,8 @@ jobs:
           export LD="$TOOLCHAIN/bin/ld.lld"
           export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
           export STRIP="$TOOLCHAIN/bin/llvm-strip"
-          export CFLAGS="-O2 -fPIC -D__ANDROID_API__=${API}"
-          export CXXFLAGS="-O2 -fPIC -D__ANDROID_API__=${API}"
+          export CFLAGS="-O2 -fPIC -Wno-macro-redefined"
+          export CXXFLAGS="-O2 -fPIC -Wno-macro-redefined"
 
           WORK="$PWD/ndk-php-work"
           PREFIX="$WORK/prefix"
@@ -87,24 +96,24 @@ jobs:
           cd "$WORK"
           curl -sL https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz | tar -xz
           cd zlib-1.3.1
-          ./configure --prefix="$PREFIX" --static
-          make -j"$(nproc)" && make install
+          run_quiet "zlib configure" ./configure --prefix="$PREFIX" --static
+          run_quiet "zlib build" bash -c "make -j$(nproc) && make install"
 
-          # 2. OpenSSL 3.0.15 (no-asm for clean 32-bit Android NDK build)
+          # 2. OpenSSL 3.0.15
           cd "$WORK"
           curl -sL https://github.com/openssl/openssl/releases/download/openssl-3.0.15/openssl-3.0.15.tar.gz | tar -xz
           cd openssl-3.0.15
-          ANDROID_NDK_ROOT="$NDK" ./Configure android-arm -D__ANDROID_API__=${API} \
+          run_quiet "openssl configure" env ANDROID_NDK_ROOT="$NDK" ./Configure android-arm -D__ANDROID_API__=${API} \
             no-asm no-shared no-tests no-ui-console \
             --prefix="$PREFIX" --openssldir="$PREFIX/ssl" \
             --with-zlib-include="$PREFIX/include" --with-zlib-lib="$PREFIX/lib"
-          make -j"$(nproc)" build_libs && make install_dev
+          run_quiet "openssl build" bash -c "make -j$(nproc) build_libs && make install_dev"
 
           # 3. cURL 8.11.1
           cd "$WORK"
           curl -sL https://curl.se/download/curl-8.11.1.tar.gz | tar -xz
           cd curl-8.11.1
-          ./configure \
+          run_quiet "curl configure" ./configure \
             --host=arm-linux-androideabi \
             --prefix="$PREFIX" \
             --enable-static --disable-shared \
@@ -115,20 +124,20 @@ jobs:
             --disable-tftp --disable-pop3 --disable-imap \
             --disable-smb --disable-smtp --disable-gopher --disable-mqtt \
             --without-libpsl --without-brotli --without-zstd --without-nghttp2
-          make -j"$(nproc)" && make install
+          run_quiet "curl build" bash -c "make -j$(nproc) && make install"
 
-          # 4. libxml2 2.12.9 (needed for SimpleXML / XML / DOM)
+          # 4. libxml2 2.12.9 (SimpleXML / XML / DOM)
           cd "$WORK"
           curl -sL https://download.gnome.org/sources/libxml2/2.12/libxml2-2.12.9.tar.xz | tar -xJ
           cd libxml2-2.12.9
-          ./configure \
+          run_quiet "libxml2 configure" ./configure \
             --host=arm-linux-androideabi \
             --prefix="$PREFIX" \
             --enable-static --disable-shared \
             --without-python --without-lzma --without-iconv \
             --without-readline --without-history --without-debug \
             --with-zlib="$PREFIX"
-          make -j"$(nproc)" && make install
+          run_quiet "libxml2 build" bash -c "make -j$(nproc) && make install"
 
           # 5. Android NDK API 24 compatibility shim
           cd "$WORK"
@@ -166,7 +175,7 @@ jobs:
           cd "$WORK"
           curl -sL https://www.php.net/distributions/php-8.4.5.tar.gz | tar -xz
           cd php-8.4.5
-          ./configure \
+          run_quiet "php configure" ./configure \
             --host=arm-linux-androideabi \
             --prefix="$PREFIX" \
             --disable-all \
@@ -177,9 +186,9 @@ jobs:
             --enable-mbstring --disable-mbregex \
             --enable-xml --enable-simplexml --enable-dom --enable-xmlreader --enable-xmlwriter \
             --with-libxml \
-            --with-zlib="$PREFIX" \
-            --with-openssl="$PREFIX" \
-            --with-curl="$PREFIX" \
+            --with-zlib \
+            --with-openssl \
+            --with-curl \
             --without-pear --without-valgrind \
             ac_cv_func_dns_search=no \
             ac_cv_func_res_nsearch=no \
@@ -198,7 +207,7 @@ jobs:
             LDFLAGS="-L$PREFIX/lib -pie" \
             LIBS="$WORK/ndk_compat.o -lcurl -lssl -lcrypto -lxml2 -lz -lm -llog"
 
-          make -j"$(nproc)" sapi/cli/php
+          run_quiet "php build" make -j"$(nproc)" sapi/cli/php
           "$STRIP" sapi/cli/php
           cp sapi/cli/php "$GITHUB_WORKSPACE/php-armv7/libphp.so"
           ls -lh "$GITHUB_WORKSPACE/php-armv7/libphp.so"
@@ -243,7 +252,6 @@ jobs:
           TAG="v${VERSION}"
           echo "Publishing $OUT_APK under tag $TAG"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists (skipping delete for immutable release protection)."
             gh release upload "$TAG" "$OUT_APK" --clobber
           else
             gh release create "$TAG" "$OUT_APK" --title "TV Bridge $TAG" --notes "TV Bridge $TAG (32-bit armeabi-v7a + 64-bit arm64-v8a with SimpleXML/XML/DOM)"
