@@ -14,12 +14,17 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
 
       - name: Extract latest ZIP and locate Gradle project
         id: find
         run: |
           set -e
-          ZIP_FILE=$(ls -t *.zip 2>/dev/null | head -n 1 || true)
+          ZIP_FILE=$(git log -n 20 --pretty=format: --name-only -- '*.zip' | while read -r f; do [ -f "$f" ] && echo "$f" && break; done || true)
+          if [ -z "$ZIP_FILE" ]; then
+            ZIP_FILE=$(ls -t *.zip 2>/dev/null | head -n 1 || true)
+          fi
           if [ -z "$ZIP_FILE" ]; then
             echo "ERROR: No .zip file found in repo root!"
             exit 1
@@ -259,9 +264,10 @@ jobs:
           OUT_APK="TVBridge-v${VERSION}.apk"
           cp "$APK" "$OUT_APK"
           TAG="v${VERSION}"
-          echo "Publishing $OUT_APK under tag $TAG"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$OUT_APK" --clobber
-          else
-            gh release create "$TAG" "$OUT_APK" --title "TV Bridge $TAG" --notes "TV Bridge $TAG (32-bit armeabi-v7a + 64-bit arm64-v8a with native SimpleXML/XML/DOM)"
+            TAG="v${VERSION}-b${GITHUB_RUN_NUMBER}"
+            OUT_APK="TVBridge-${TAG}.apk"
+            cp "$APK" "$OUT_APK"
           fi
+          echo "Publishing $OUT_APK under tag $TAG"
+          gh release create "$TAG" "$OUT_APK" --title "TV Bridge $TAG" --notes "TV Bridge $TAG (32-bit armeabi-v7a + 64-bit arm64-v8a with native SimpleXML/XML/DOM)"
